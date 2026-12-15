@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, asdict
-from typing import Iterable, List, Sequence
+from collections.abc import Iterable, Sequence
+from dataclasses import asdict, dataclass
 
 from .policies import POLICIES, make_policy
 
@@ -32,7 +32,7 @@ def run(policy_name: str, trace: Sequence, capacity: int, **kwargs) -> Result:
 
 
 def compare(trace: Sequence, capacity: int,
-            policies: Iterable[str] = tuple(POLICIES)) -> List[Result]:
+            policies: Iterable[str] = tuple(POLICIES)) -> list[Result]:
     results = [run(p, trace, capacity) for p in policies]
     return sorted(results, key=lambda r: r.hit_ratio, reverse=True)
 
@@ -64,7 +64,7 @@ def belady_hit_ratio(trace: Sequence, capacity: int) -> float:
     return hits / n if n else 0.0
 
 
-def format_table(results: List[Result], optimal: float | None = None) -> str:
+def format_table(results: list[Result], optimal: float | None = None) -> str:
     lines = [f"{'policy':<8} {'hit_ratio':>9} {'Mops/s':>8}", "-" * 27]
     for r in results:
         lines.append(f"{r.policy:<8} {r.hit_ratio:>9.4f} {r.ops_per_sec / 1e6:>8.2f}")

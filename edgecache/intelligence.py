@@ -10,15 +10,15 @@ from __future__ import annotations
 import math
 import random
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Dict, List, Sequence, Tuple
 
 from .bench import compare, run
 from .workloads import WORKLOADS, generate
 
 
 def tune_slru(trace: Sequence, capacity: int, candidates: int = 16,
-              seed: int = 0) -> Tuple[float, float]:
+              seed: int = 0) -> tuple[float, float]:
     """Return (best_protected_frac, hit_ratio) using successive halving.
 
     Each round evaluates survivors on a longer prefix of the trace and keeps
@@ -37,7 +37,7 @@ def tune_slru(trace: Sequence, capacity: int, candidates: int = 16,
     return best, run("slru", trace, capacity, protected_frac=best).hit_ratio
 
 
-def features(trace: Sequence, capacity: int) -> List[float]:
+def features(trace: Sequence, capacity: int) -> list[float]:
     """Fingerprint: unique ratio, one-hit-wonder ratio, top-key concentration,
     cache-to-working-set ratio and a reuse-within-capacity estimate."""
     n = len(trace)
@@ -47,7 +47,7 @@ def features(trace: Sequence, capacity: int) -> List[float]:
     uniq = len(counts)
     one_hit = sum(1 for c in counts.values() if c == 1) / uniq
     top = sum(c for _, c in counts.most_common(max(1, capacity))) / n
-    last: Dict = {}
+    last: dict = {}
     short_reuse = 0
     for i, k in enumerate(trace):
         j = last.get(k)
@@ -60,10 +60,10 @@ def features(trace: Sequence, capacity: int) -> List[float]:
 @dataclass
 class PolicyAdvisor:
     k: int = 3
-    _X: List[List[float]] = None  # type: ignore[assignment]
-    _y: List[str] = None  # type: ignore[assignment]
+    _X: list[list[float]] = None  # type: ignore[assignment]
+    _y: list[str] = None  # type: ignore[assignment]
 
-    def fit(self, samples: int = 40, n: int = 4000, seed: int = 0) -> "PolicyAdvisor":
+    def fit(self, samples: int = 40, n: int = 4000, seed: int = 0) -> PolicyAdvisor:
         rng = random.Random(seed)
         self._X, self._y = [], []
         names = list(WORKLOADS)
@@ -81,6 +81,6 @@ class PolicyAdvisor:
         if not self._X:
             raise RuntimeError("call fit() first")
         f = features(trace, capacity)
-        dists = sorted((math.dist(f, x), y) for x, y in zip(self._X, self._y))
+        dists = sorted((math.dist(f, x), y) for x, y in zip(self._X, self._y, strict=True))
         votes = Counter(y for _, y in dists[: self.k])
         return votes.most_common(1)[0][0]

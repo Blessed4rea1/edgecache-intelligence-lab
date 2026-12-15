@@ -1,22 +1,91 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  python:
+  test:
+    name: tests (py${{ matrix.python-version }}, ${{ matrix.core }})
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.12"]
+        core: [native, pure-python]
+    env:
+      EDGECACHE_NO_NATIVE: ${{ matrix.core == 'pure-python' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
       - run: pip install -e .[dev]
-      - run: pytest -q
+      - name: Native core is built and loaded
+        if: matrix.core == 'native'
+        run: python -c "import edgecache.native as n; assert n.AVAILABLE, 'C++ core failed to build'"
+      - run: ruff check edgecache tests setup.py
+      - run: pytest -q --cov --cov-report=term-missing
       - run: python -m edgecache matrix --requests 5000
-  native:
+
+  native-sanitizers:
+    name: C++ (ASan + UBSan, -Werror)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S cpp -B build && cmake --build build
-      - run: ./build/lru_bench 200000
+      - name: Sanitizer build of the native benchmark
+        run: |
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+              -Wall -Wextra -Werror cpp/lru_bench.cpp -o lru_asan
+          ./lru_asan 300000
+      - name: Release build (CMake)
+        run: cmake -S cpp -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build && ./build/lru_bench 1000000
+      - name: Extension compiles warning-free
+        run: |
+          pip install pybind11
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -shared -fPIC $(python -m pybind11 --includes) \
+              edgecache/_native.cpp -o "/tmp/_native$(python -c "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'))")"
+
+  real-traces:
+    name: experiment on real production traces
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/edgecache
+          key: traces-${{ hashFiles('edgecache/traces.py') }}
+      - run: pip install -e .[plots]
+      - name: Download (SHA-256 verified)
+        run: python -m edgecache traces download
+      - name: Run the study
+        run: python -m edgecache experiment --out results-ci
+      - name: Guard the headline result against regressions
+        run: |
+          python - <<'PY'
+          import json
+          r = {x["trace"]: x for x in json.load(open("results-ci/results.json"))}
+          row = next(g for g in r["twitter52"]["grid"] if g["fraction"] >= 0.01)
+          assert row["s3fifo"] > row["lru"] > row["fifo"], row
+          assert row["belady"] >= max(v for k, v in row.items() if k not in ("capacity", "fraction"))
+          assert r["twitter52"]["shards"]["0.01"]["mae"] < 0.01
+          print("headline results reproduced:", {k: round(v, 4) for k, v in row.items()})
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experiment-results
+          path: results-ci/

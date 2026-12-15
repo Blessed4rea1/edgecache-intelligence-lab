@@ -1,7 +1,6 @@
 import pytest
 
-from edgecache import (POLICIES, PolicyAdvisor, belady_hit_ratio, compare,
-                       generate, make_policy, run, tune_slru)
+from edgecache import POLICIES, PolicyAdvisor, belady_hit_ratio, compare, generate, make_policy, run, tune_slru
 
 
 @pytest.mark.parametrize("name", sorted(POLICIES))

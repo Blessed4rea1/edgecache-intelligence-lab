@@ -9,7 +9,7 @@ auto-tuner can treat them interchangeably:
 from __future__ import annotations
 
 from collections import OrderedDict, defaultdict
-from typing import Hashable, Dict, Type
+from collections.abc import Hashable
 
 
 class CachePolicy:
@@ -35,7 +35,7 @@ class FIFO(CachePolicy):
 
     def __init__(self, capacity: int):
         super().__init__(capacity)
-        self._q: "OrderedDict[Hashable, None]" = OrderedDict()
+        self._q: OrderedDict[Hashable, None] = OrderedDict()
 
     def access(self, key):
         if key in self._q:
@@ -57,7 +57,7 @@ class LRU(CachePolicy):
 
     def __init__(self, capacity: int):
         super().__init__(capacity)
-        self._d: "OrderedDict[Hashable, None]" = OrderedDict()
+        self._d: OrderedDict[Hashable, None] = OrderedDict()
 
     def access(self, key):
         if key in self._d:
@@ -82,8 +82,8 @@ class LFU(CachePolicy):
 
     def __init__(self, capacity: int):
         super().__init__(capacity)
-        self._freq: Dict[Hashable, int] = {}
-        self._buckets: "defaultdict[int, OrderedDict]" = defaultdict(OrderedDict)
+        self._freq: dict[Hashable, int] = {}
+        self._buckets: defaultdict[int, OrderedDict] = defaultdict(OrderedDict)
         self._min = 0
 
     def _touch(self, key):
@@ -126,7 +126,7 @@ class Clock(CachePolicy):
         super().__init__(capacity)
         self._slots: list = []
         self._ref: list = []
-        self._index: Dict[Hashable, int] = {}
+        self._index: dict[Hashable, int] = {}
         self._hand = 0
 
     def access(self, key):
@@ -171,8 +171,8 @@ class SLRU(CachePolicy):
             raise ValueError("protected_frac must be in [0, 1)")
         self.protected_frac = protected_frac
         self._prot_cap = int(capacity * protected_frac)
-        self._prob: "OrderedDict[Hashable, None]" = OrderedDict()
-        self._prot: "OrderedDict[Hashable, None]" = OrderedDict()
+        self._prob: OrderedDict[Hashable, None] = OrderedDict()
+        self._prot: OrderedDict[Hashable, None] = OrderedDict()
 
     def access(self, key):
         if key in self._prot:
@@ -215,10 +215,10 @@ class ARC(CachePolicy):
     def __init__(self, capacity: int):
         super().__init__(capacity)
         self.p = 0.0
-        self.t1: "OrderedDict[Hashable, None]" = OrderedDict()
-        self.t2: "OrderedDict[Hashable, None]" = OrderedDict()
-        self.b1: "OrderedDict[Hashable, None]" = OrderedDict()
-        self.b2: "OrderedDict[Hashable, None]" = OrderedDict()
+        self.t1: OrderedDict[Hashable, None] = OrderedDict()
+        self.t2: OrderedDict[Hashable, None] = OrderedDict()
+        self.b1: OrderedDict[Hashable, None] = OrderedDict()
+        self.b2: OrderedDict[Hashable, None] = OrderedDict()
 
     def _replace(self, in_b2: bool):
         if self.t1 and (len(self.t1) > self.p or (in_b2 and len(self.t1) == self.p)):
@@ -292,7 +292,7 @@ class RandomEviction(CachePolicy):
         import random as _r
         self._rng = _r.Random(seed)
         self._keys: list = []
-        self._pos: Dict[Hashable, int] = {}
+        self._pos: dict[Hashable, int] = {}
 
     def access(self, key):
         if key in self._pos:
@@ -315,8 +315,243 @@ class RandomEviction(CachePolicy):
         return key in self._pos
 
 
-POLICIES: Dict[str, Type[CachePolicy]] = {
-    cls.name: cls for cls in (FIFO, LRU, LFU, Clock, SLRU, ARC, RandomEviction)
+class _Node:
+    __slots__ = ("key", "visited", "newer", "older")
+
+    def __init__(self, key):
+        self.key, self.visited, self.newer, self.older = key, False, None, None
+
+
+class SIEVE(CachePolicy):
+    """SIEVE (Zhang et al., NSDI 2024).
+
+    A FIFO queue plus one "visited" bit per object and a hand that sweeps from
+    the oldest toward the newest entry. Hits only set the bit (lock-free in a
+    real implementation); the hand evicts the first unvisited object, clearing
+    bits as it passes. Unlike CLOCK, survivors are not moved to the head, which
+    lets one-hit wonders leave quickly.
+    """
+
+    name = "sieve"
+
+    def __init__(self, capacity: int):
+        super().__init__(capacity)
+        self._map: dict[Hashable, _Node] = {}
+        self._head = None  # newest
+        self._tail = None  # oldest
+        self._hand = None
+
+    def _evict(self):
+        o = self._hand or self._tail
+        while o.visited:
+            o.visited = False
+            o = o.newer or self._tail
+        self._hand = o.newer
+        if o.newer:
+            o.newer.older = o.older
+        else:
+            self._head = o.older
+        if o.older:
+            o.older.newer = o.newer
+        else:
+            self._tail = o.newer
+        del self._map[o.key]
+
+    def access(self, key):
+        node = self._map.get(key)
+        if node is not None:
+            node.visited = True
+            return True
+        if len(self._map) >= self.capacity:
+            self._evict()
+        node = _Node(key)
+        node.older = self._head
+        if self._head:
+            self._head.newer = node
+        self._head = node
+        if self._tail is None:
+            self._tail = node
+        self._map[key] = node
+        return False
+
+    def __len__(self):
+        return len(self._map)
+
+    def __contains__(self, key):
+        return key in self._map
+
+
+class S3FIFO(CachePolicy):
+    """S3-FIFO (Yang et al., SOSP 2023): three static FIFO queues.
+
+    * small (10%): new objects land here; most one-hit wonders die here
+    * main (90%): objects re-accessed while in small, or found in the ghost
+    * ghost: keys recently evicted from small (no data), size = main capacity
+    A 2-bit frequency (0..3) gives main a CLOCK-like second chance.
+    """
+
+    name = "s3fifo"
+
+    def __init__(self, capacity: int, small_frac: float = 0.1, move_to_main_threshold: int = 1):
+        super().__init__(capacity)
+        self.small_cap = max(1, int(capacity * small_frac)) if capacity > 1 else 0
+        self.main_cap = capacity - self.small_cap
+        self.threshold = move_to_main_threshold
+        self._small: OrderedDict[Hashable, None] = OrderedDict()
+        self._main: OrderedDict[Hashable, None] = OrderedDict()
+        self._ghost: OrderedDict[Hashable, None] = OrderedDict()
+        self._freq: dict[Hashable, int] = {}
+
+    def _insert_ghost(self, key):
+        self._ghost[key] = None
+        if len(self._ghost) > max(1, self.main_cap):
+            self._ghost.popitem(last=False)
+
+    def _evict_main(self):
+        while self._main:
+            key, _ = self._main.popitem(last=False)
+            f = self._freq[key]
+            if f > 0:
+                self._freq[key] = f - 1
+                self._main[key] = None  # reinsert at head
+            else:
+                del self._freq[key]
+                return
+
+    def _evict_small(self):
+        while self._small:
+            key, _ = self._small.popitem(last=False)
+            if self._freq[key] >= self.threshold:
+                self._freq[key] = 0
+                if len(self._main) >= self.main_cap:
+                    self._evict_main()
+                self._main[key] = None
+            else:
+                del self._freq[key]
+                self._insert_ghost(key)
+                return
+
+    def _evict(self):
+        if len(self._small) >= self.small_cap and self._small:
+            self._evict_small()
+        else:
+            self._evict_main()
+
+    def access(self, key):
+        if key in self._freq:
+            self._freq[key] = min(self._freq[key] + 1, 3)
+            return True
+        while len(self._freq) >= self.capacity:
+            self._evict()
+        if key in self._ghost or self.small_cap == 0:
+            self._ghost.pop(key, None)
+            self._main[key] = None
+        else:
+            self._small[key] = None
+        self._freq[key] = 0
+        return False
+
+    def __len__(self):
+        return len(self._freq)
+
+    def __contains__(self, key):
+        return key in self._freq
+
+
+class LeCaR(CachePolicy):
+    """LeCaR (Vietri et al., HotStorage 2018): online regret minimisation.
+
+    Two experts, LRU and LFU, each nominate a victim. The cache samples an
+    expert by weight, evicts its victim and records it in that expert's
+    history. A later miss on a key in an expert's history is evidence that
+    the expert was wrong, so the *other* expert's weight is boosted by
+    exp(lr * d^age): a multiplicative-weights (Hedge) update with a discount
+    so that old mistakes matter less.
+    """
+
+    name = "lecar"
+
+    def __init__(self, capacity: int, learning_rate: float = 0.45, seed: int = 0):
+        super().__init__(capacity)
+        import math
+        import random as _r
+        self._exp = math.exp
+        self._rng = _r.Random(seed)
+        self.lr = learning_rate
+        self.discount = 0.005 ** (1.0 / capacity)
+        self.w = [0.5, 0.5]  # [LRU, LFU]
+        self._recency: OrderedDict[Hashable, None] = OrderedDict()
+        self._freq: dict[Hashable, int] = {}
+        self._buckets: defaultdict[int, OrderedDict] = defaultdict(OrderedDict)
+        self._hist = [OrderedDict(), OrderedDict()]  # key -> (evict_time, freq)
+        self._t = 0
+
+    def _bump(self, key, f_new):
+        f_old = self._freq.get(key)
+        if f_old is not None:
+            del self._buckets[f_old][key]
+            if not self._buckets[f_old]:
+                del self._buckets[f_old]
+        self._freq[key] = f_new
+        self._buckets[f_new][key] = None
+
+    def _victims(self):
+        lru = next(iter(self._recency))
+        lfu = next(iter(self._buckets[min(self._buckets)]))
+        return lru, lfu
+
+    def _evict(self):
+        lru, lfu = self._victims()
+        if lru == lfu:
+            expert, victim = (0 if self._rng.random() < self.w[0] else 1), lru
+        else:
+            expert = 0 if self._rng.random() < self.w[0] else 1
+            victim = lru if expert == 0 else lfu
+        f = self._freq.pop(victim)
+        del self._buckets[f][victim]
+        if not self._buckets[f]:
+            del self._buckets[f]
+        del self._recency[victim]
+        h = self._hist[expert]
+        h[victim] = (self._t, f)
+        if len(h) > self.capacity:
+            h.popitem(last=False)
+
+    def _learn(self, key) -> int:
+        for expert in (0, 1):
+            h = self._hist[expert]
+            if key in h:
+                t_ev, f = h.pop(key)
+                reward = self.discount ** (self._t - t_ev)
+                other = 1 - expert
+                self.w[other] *= self._exp(self.lr * reward)
+                s = self.w[0] + self.w[1]
+                self.w = [self.w[0] / s, self.w[1] / s]
+                return f
+        return 0
+
+    def access(self, key):
+        self._t += 1
+        if key in self._freq:
+            self._recency.move_to_end(key)
+            self._bump(key, self._freq[key] + 1)
+            return True
+        prior = self._learn(key)
+        if len(self._freq) >= self.capacity:
+            self._evict()
+        self._recency[key] = None
+        self._bump(key, prior + 1)
+        return False
+
+    def __len__(self):
+        return len(self._freq)
+
+    def __contains__(self, key):
+        return key in self._freq
+
+
+POLICIES: dict[str, type[CachePolicy]] = {
+    cls.name: cls for cls in (FIFO, LRU, LFU, Clock, SLRU, ARC, RandomEviction, SIEVE, S3FIFO, LeCaR)
 }
 
 
@@ -324,4 +559,4 @@ def make_policy(name: str, capacity: int, **kwargs) -> CachePolicy:
     try:
         return POLICIES[name](capacity, **kwargs)
     except KeyError:
-        raise ValueError(f"unknown policy {name!r}; choose from {sorted(POLICIES)}")
+        raise ValueError(f"unknown policy {name!r}; choose from {sorted(POLICIES)}") from None

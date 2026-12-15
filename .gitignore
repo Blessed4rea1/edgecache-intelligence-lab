@@ -11,3 +11,7 @@ report.json
 generated/
 ci_run/
 runs/latest/
+*.so
+build/
+.coverage
+results-ci/

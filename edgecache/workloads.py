@@ -7,15 +7,15 @@ from __future__ import annotations
 import bisect
 import itertools
 import random
-from typing import Callable, Dict, List
+from collections.abc import Callable
 
 
-def uniform(n: int, keyspace: int, seed: int = 0) -> List[int]:
+def uniform(n: int, keyspace: int, seed: int = 0) -> list[int]:
     rng = random.Random(seed)
     return [rng.randrange(keyspace) for _ in range(n)]
 
 
-def zipf(n: int, keyspace: int, alpha: float = 1.0, seed: int = 0) -> List[int]:
+def zipf(n: int, keyspace: int, alpha: float = 1.0, seed: int = 0) -> list[int]:
     """Skewed popularity (CDNs, web objects, key-value stores)."""
     rng = random.Random(seed)
     weights = [1.0 / (i ** alpha) for i in range(1, keyspace + 1)]
@@ -26,13 +26,13 @@ def zipf(n: int, keyspace: int, alpha: float = 1.0, seed: int = 0) -> List[int]:
     return [perm[bisect.bisect_left(cdf, rng.random() * total)] for _ in range(n)]
 
 
-def loop(n: int, keyspace: int, seed: int = 0) -> List[int]:
+def loop(n: int, keyspace: int, seed: int = 0) -> list[int]:
     """Cyclic scan larger than the cache: the classic LRU worst case."""
     return [i % keyspace for i in range(n)]
 
 
 def scan_mixed(n: int, keyspace: int, hot_frac: float = 0.1,
-               scan_prob: float = 0.3, seed: int = 0) -> List[int]:
+               scan_prob: float = 0.3, seed: int = 0) -> list[int]:
     """A hot working set polluted by one-off sequential scans (databases)."""
     rng = random.Random(seed)
     hot = max(1, int(keyspace * hot_frac))
@@ -47,9 +47,9 @@ def scan_mixed(n: int, keyspace: int, hot_frac: float = 0.1,
 
 
 def phase_shift(n: int, keyspace: int, phases: int = 4, alpha: float = 1.1,
-                seed: int = 0) -> List[int]:
+                seed: int = 0) -> list[int]:
     """Popularity moves between disjoint key ranges over time."""
-    out: List[int] = []
+    out: list[int] = []
     per = n // phases
     for p in range(phases):
         size = per if p < phases - 1 else n - per * (phases - 1)
@@ -58,7 +58,7 @@ def phase_shift(n: int, keyspace: int, phases: int = 4, alpha: float = 1.1,
     return out
 
 
-WORKLOADS: Dict[str, Callable[..., List[int]]] = {
+WORKLOADS: dict[str, Callable[..., list[int]]] = {
     "uniform": uniform,
     "zipf": zipf,
     "loop": loop,
@@ -67,7 +67,7 @@ WORKLOADS: Dict[str, Callable[..., List[int]]] = {
 }
 
 
-def generate(name: str, n: int, keyspace: int, seed: int = 0, **kwargs) -> List[int]:
+def generate(name: str, n: int, keyspace: int, seed: int = 0, **kwargs) -> list[int]:
     if name not in WORKLOADS:
         raise ValueError(f"unknown workload {name!r}; choose from {sorted(WORKLOADS)}")
     return WORKLOADS[name](n, keyspace, seed=seed, **kwargs)
