@@ -24,8 +24,8 @@ jobs:
     env:
       EDGECACHE_NO_NATIVE: ${{ matrix.core == 'pure-python' && '1' || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -41,7 +41,7 @@ jobs:
     name: C++ (ASan + UBSan, -Werror)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Sanitizer build of the native benchmark
         run: |
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
@@ -60,12 +60,12 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/edgecache
           key: traces-${{ hashFiles('edgecache/traces.py') }}
@@ -85,7 +85,7 @@ jobs:
           assert r["twitter52"]["shards"]["0.01"]["mae"] < 0.01
           print("headline results reproduced:", {k: round(v, 4) for k, v in row.items()})
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: experiment-results
           path: results-ci/
