@@ -6,4 +6,4 @@ from .workloads import WORKLOADS, generate
 
 __all__ = ["POLICIES", "make_policy", "WORKLOADS", "generate", "run", "compare",
            "belady_hit_ratio", "tune_slru", "features", "PolicyAdvisor"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"
