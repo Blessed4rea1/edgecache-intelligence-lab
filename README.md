@@ -81,4 +81,4 @@ pytest -q
 - [ ] More traces: MSR Cambridge, Meta CacheLib, Wikimedia CDN
 
 ## License
-MIT © Anfal Mohamoud · Trace data © its authors, distributed via [libCacheSim](https://github.com/1a1a11a/libCacheSim) (Apache-2.0) and not redistributed here.
+MIT © Abdiqafar Mohamoud · Trace data © its authors, distributed via [libCacheSim](https://github.com/1a1a11a/libCacheSim) (Apache-2.0) and not redistributed here.
