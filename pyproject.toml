@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61", "pybind11>=2.12"]
+requires = ["setuptools>=77", "pybind11>=2.12"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,7 +9,7 @@ description = "Automated cache-policy research: workloads, benchmarks, optimal b
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]
-license = {text = "MIT"}
+license = "MIT"
 authors = [{name = "Abdiqafar Mohamoud"}]
 
 [project.optional-dependencies]
